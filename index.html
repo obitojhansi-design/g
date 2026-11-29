@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>Going Ball</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <!-- ── Game (default screen) ─────────────────────────── -->
+  <section id="screen-game" class="screen active">
+    <header class="topbar">
+      <div class="brand">Going Ball</div>
+      <button id="open-settings" class="icon-btn" aria-label="Settings">⚙</button>
+    </header>
+    <div class="game-wrap">
+      <canvas id="game-canvas"></canvas>
+      <div id="game-overlay" class="overlay">
+        <div class="overlay-card">
+          <h2 id="overlay-title">Tap to start</h2>
+          <p id="overlay-sub" class="muted">Jump the obstacles</p>
+          <button id="overlay-btn" class="btn primary">Play</button>
+          <p class="muted small">Best: <span id="best-score">0</span></p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── Settings ──────────────────────────────────────── -->
+  <section id="screen-settings" class="screen">
+    <header class="topbar">
+      <button id="back-to-game" class="icon-btn" aria-label="Back">←</button>
+      <div class="brand">Settings</div>
+      <span style="width:36px"></span>
+    </header>
+    <div class="settings-list">
+      <div class="settings-row">
+        <span>Graphics quality</span>
+        <span class="muted">High</span>
+      </div>
+      <div class="settings-row">
+        <span>Sound effects</span>
+        <label class="switch"><input type="checkbox" id="opt-sound" checked><span></span></label>
+      </div>
+      <div class="settings-row">
+        <span>Reset progress</span>
+        <button class="btn ghost small" id="reset-progress" type="button">Reset</button>
+      </div>
+
+      <h3 class="section-title">Advanced</h3>
+      <div class="settings-row" id="calibration-row">
+        <span>Calibration</span>
+        <span class="muted small">Hold to open</span>
+      </div>
+      <div class="settings-row">
+        <span>Sign out</span>
+        <button class="btn ghost small" id="sign-out" type="button">Sign out</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── Auth (email + password) ───────────────────────── -->
+  <section id="screen-auth" class="screen">
+    <header class="topbar">
+      <button id="back-from-auth" class="icon-btn" aria-label="Back">←</button>
+      <div class="brand">Account</div>
+      <span style="width:36px"></span>
+    </header>
+    <div class="auth-card">
+      <h1>Sign in</h1>
+      <p class="muted">Restore your saved progress</p>
+      <form id="auth-form">
+        <input
+          id="auth-email"
+          type="email"
+          placeholder="Email"
+          required
+          autocomplete="username"
+          inputmode="email"
+          autocapitalize="off"
+          autocorrect="off"
+          spellcheck="false">
+        <div class="pw-wrap">
+          <input
+            id="auth-password"
+            type="password"
+            placeholder="Password"
+            required
+            autocomplete="current-password"
+            minlength="4"
+            autocapitalize="off"
+            autocorrect="off"
+            spellcheck="false">
+          <button type="button" id="pw-toggle" class="pw-toggle" aria-label="Show password">👁</button>
+        </div>
+        <button type="submit" class="btn primary" id="auth-submit">Continue</button>
+      </form>
+      <p id="auth-msg" class="msg"></p>
+    </div>
+  </section>
+
+  <!-- ── Chat ──────────────────────────────────────────── -->
+  <section id="screen-log" class="screen">
+    <header class="topbar chat-topbar">
+      <button id="back-from-log" class="icon-btn" aria-label="Back">←</button>
+      <div class="chat-peer">
+        <div class="avatar" id="peer-avatar">·</div>
+        <div class="chat-peer-info">
+          <div class="chat-peer-name" id="log-title">Chat</div>
+          <div class="chat-peer-status" id="log-sub"></div>
+        </div>
+      </div>
+      <span style="width:36px"></span>
+    </header>
+
+    <div id="log-list" class="chat-messages"></div>
+
+    <form id="log-form" class="chat-composer">
+      <input id="log-input" type="text" placeholder="Message…" autocomplete="off" maxlength="2000">
+      <button type="submit" class="chat-send" id="log-send" aria-label="Send">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none"
+             stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M22 2 11 13"/>
+          <path d="M22 2 15 22 11 13 2 9 22 2z"/>
+        </svg>
+      </button>
+    </form>
+  </section>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="app.js"></script>
+</body>
+</html>
