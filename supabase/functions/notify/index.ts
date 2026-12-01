@@ -1,77 +1,98 @@
-import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
-import webpush from 'https://esm.sh/web-push@3.6.7' // Deno-compatible fork
+import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import webpush from "https://esm.sh/web-push@3.6.7";
 
-// Load secrets
-const VAPID_PUBLIC_KEY = Deno.env.get('BB2V_StlixGbhjTjwNHEUybN33VypcfJP_p5TYYtq8178WRobMAIRUhTCGGROn7_2rveyroQ4z9XllVo8b8v2_c')!
-const VAPID_PRIVATE_KEY = Deno.env.get('-sI-ufN--RfQhNpNGjPA3CO5mha1ahjHAqMw8HazTWE')!
-const VAPID_SUBJECT = Deno.env.get('VAPID_SUBJECT')!
-const WEBHOOK_SECRET = Deno.env.get('33c8134105781b1e39d8b91a90ebe2d0680d425f3c713bdd3b6035a503dba42b')!
+const VAPID_PUBLIC_KEY  = Deno.env.get("VAPID_PUBLIC_KEY")!;
+const VAPID_PRIVATE_KEY = Deno.env.get("VAPID_PRIVATE_KEY")!;
+const VAPID_SUBJECT     = Deno.env.get("VAPID_SUBJECT")!;
+const WEBHOOK_SECRET    = Deno.env.get("WEBHOOK_SECRET")!;
 
-// Configure web-push
-webpush.setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY)
+webpush.setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
 
 serve(async (req) => {
-  // 1. Security: Verify the request came from our webhook
-  if (req.headers.get('x-webhook-secret') !== WEBHOOK_SECRET) {
-    return new Response('Unauthorized', { status: 401 })
+  console.log("[notify] invoked", req.method, req.headers.get("x-webhook-secret") ? "secret=present" : "secret=missing");
+
+  if (req.headers.get("x-webhook-secret") !== WEBHOOK_SECRET) {
+    console.error("[notify] 401 unauthorized — secret mismatch");
+    return new Response("Unauthorized", { status: 401 });
   }
 
-  const payload = await req.json()
-  const note = payload.record // The new row inserted into run_notes
+  let payload: any;
+  try { payload = await req.json(); }
+  catch (e) {
+    console.error("[notify] invalid JSON body", e);
+    return new Response("Bad request", { status: 400 });
+  }
 
-  // 2. Create a Supabase client with service role (bypasses RLS)
+  const note = payload.record;
+  if (!note || !note.duo_id || !note.author_id) {
+    console.error("[notify] missing record fields", payload);
+    return new Response("Bad payload", { status: 400 });
+  }
+
   const supabase = createClient(
-    Deno.env.get('SUPABASE_URL')!,
-    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
-  )
+    Deno.env.get("SUPABASE_URL")!,
+    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
+  );
 
-  // 3. Find the recipient (the other person in the duo)
   const { data: duo, error: duoError } = await supabase
-    .from('duos')
-    .select('player_a, player_b')
-    .eq('id', note.duo_id)
-    .single()
+    .from("duos")
+    .select("player_a, player_b")
+    .eq("id", note.duo_id)
+    .single();
 
   if (duoError || !duo) {
-    return new Response('Duo not found', { status: 404 })
+    console.error("[notify] duo not found", duoError);
+    return new Response("Duo not found", { status: 404 });
   }
 
-  const recipientId = duo.player_a === note.author_id ? duo.player_b : duo.player_a
+  const recipientId = duo.player_a === note.author_id ? duo.player_b : duo.player_a;
 
-  // 4. Get the recipient's push subscriptions
   const { data: subs, error: subError } = await supabase
-    .from('push_subscriptions')
-    .select('endpoint, p256dh, auth')
-    .eq('user_id', recipientId)
+    .from("push_subscriptions")
+    .select("endpoint, p256dh, auth")
+    .eq("user_id", recipientId);
 
-  if (subError || !subs || subs.length === 0) {
-    return new Response('No subscriptions for recipient', { status: 200 })
+  if (subError) {
+    console.error("[notify] sub query failed", subError);
+    return new Response("Sub query failed", { status: 500 });
+  }
+  if (!subs || subs.length === 0) {
+    console.warn("[notify] no subscriptions for", recipientId);
+    return new Response(JSON.stringify({ sent: 0, total: 0 }), { status: 200 });
   }
 
-  // 5. Send the push notification to every subscription
   const pushPayload = JSON.stringify({
-    title: 'New message',
-    body: note.note.slice(0, 100), // Preview of the message
-    url: '/' // Or a deep link if you have routing
-  })
+    title: "New message",
+    body: note.note.slice(0, 100),
+    url: "/",
+    tag: "goingball-msg",
+  });
 
   const results = await Promise.allSettled(
-    subs.map(sub =>
-      webpush.sendNotification(
-        {
-          endpoint: sub.endpoint,
-          keys: { p256dh: sub.p256dh, auth: sub.auth }
-        },
-        pushPayload
-      )
-    )
-  )
+    subs.map(async (sub) => {
+      try {
+        const res = await webpush.sendNotification(
+          { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+          pushPayload
+        );
+        return { ok: true, status: res.statusCode };
+      } catch (err: any) {
+        const status = err?.statusCode ?? 0;
+        console.error(`[notify] push failed status=${status}`, err?.body || err?.message);
+        if (status === 404 || status === 410) {
+          await supabase.from("push_subscriptions").delete().eq("endpoint", sub.endpoint);
+        }
+        return { ok: false, status };
+      }
+    })
+  );
 
-  const sent = results.filter(r => r.status === 'fulfilled').length
-  console.log(`Push sent to ${sent}/${subs.length} subscriptions.`)
+  const sent = results.filter(r => r.status === "fulfilled" && r.value.ok).length;
+  const statuses = results.map(r => (r.status === "fulfilled" ? r.value.status : "rejected"));
+  console.log(`[notify] result ${sent}/${subs.length} statuses=`, statuses);
 
-  return new Response(JSON.stringify({ sent, total: subs.length }), {
-    headers: { 'Content-Type': 'application/json' }
-  })
-})
+  return new Response(JSON.stringify({ sent, total: subs.length, statuses }), {
+    headers: { "Content-Type": "application/json" },
+  });
+});
