@@ -68,11 +68,7 @@ window.subscribeToPush = subscribeToPush;
 
 async function maybeShowPushBanner() {
   if (!('Notification' in window)) return;
-  if (Notification.permission === 'granted') {
-    // Refresh silently — endpoint may have rotated
-    subscribeToPush();
-    return;
-  }
+  if (Notification.permission === 'granted') { subscribeToPush(); return; }
   if (Notification.permission === 'denied') return;
 
   const list = $('log-list');
@@ -132,12 +128,18 @@ let noteChannel = null;
 let pendingOpenLog = false;
 let lastDate = null;
 
+// chat-additions
+const noteEls = new Map();          // note.id → bubble element
+let typingHideTimer = null;
+let lastTypingSent = 0;
+let othersOnline = false;
+let markReadTimer = null;
+
 // ═══════════════════════════════════════════════════════════
-//  AUTH  (email + password gate)
+//  AUTH (unchanged)
 // ═══════════════════════════════════════════════════════════
 sb.auth.onAuthStateChange((_event, session) => {
   currentUser = session?.user ?? null;
-  // Do NOT open the chat here — only the sign-in success path does.
 });
 
 function friendlyError(err) {
@@ -206,7 +208,7 @@ $('sign-out').addEventListener('click', async () => {
   pendingOpenLog = false;
   await sb.auth.signOut();
   currentUser = null;
-  if (noteChannel) { sb.removeChannel(noteChannel); noteChannel = null; }
+  cleanupChat();
   show('game');
 });
 
@@ -216,9 +218,19 @@ $('sign-out').addEventListener('click', async () => {
 $('open-settings').addEventListener('click', () => show('settings'));
 $('back-to-game').addEventListener('click', () => show('game'));
 $('back-from-log').addEventListener('click', () => {
-  if (noteChannel) { sb.removeChannel(noteChannel); noteChannel = null; }
+  cleanupChat();
   show('settings');
 });
+
+function cleanupChat() {
+  if (noteChannel) { sb.removeChannel(noteChannel); noteChannel = null; }
+  noteEls.clear();
+  clearTimeout(typingHideTimer);
+  clearTimeout(markReadTimer);
+  typingHideTimer = null;
+  markReadTimer = null;
+  othersOnline = false;
+}
 
 // ═══════════════════════════════════════════════════════════
 //  HIDDEN ENTRY — long-press (700ms) on "Calibration"
@@ -252,7 +264,7 @@ function requestOpenLog() {
 }
 
 // ═══════════════════════════════════════════════════════════
-//  GAME
+//  GAME (unchanged)
 // ═══════════════════════════════════════════════════════════
 const canvas = $('game-canvas');
 const ctx = canvas.getContext('2d');
@@ -475,6 +487,18 @@ function initials(name) {
   return n.slice(0, 2).toUpperCase();
 }
 
+function tickSVG(read) {
+  if (read) {
+    return '<svg viewBox="0 0 18 12" width="18" height="12" aria-hidden="true">' +
+      '<path d="M1 7l3 3 6-7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>' +
+      '<path d="M6 7l3 3 6-7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>' +
+      '</svg>';
+  }
+  return '<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">' +
+    '<path d="M1 7l3 3 6-7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>' +
+    '</svg>';
+}
+
 async function openLog() {
   if (!currentUser) return;
   show('log');
@@ -487,6 +511,7 @@ async function openLog() {
   await loadNotes();
   subscribeNotes();
   maybeShowPushBanner();
+  scheduleMarkRead();
 }
 
 async function loadDuo() {
@@ -529,7 +554,7 @@ async function loadDuo() {
   currentDuo = { id: duo.id, other };
 
   $('log-title').textContent = other.username;
-  $('log-sub').textContent = 'online';
+  $('log-sub').textContent = '';   // presence handler fills this in
   $('peer-avatar').textContent = initials(other.username);
 }
 
@@ -537,6 +562,7 @@ async function loadNotes() {
   const list = $('log-list');
   list.innerHTML = '<p class="muted chat-empty">Loading messages…</p>';
   lastDate = null;
+  noteEls.clear();
 
   if (!currentDuoId) {
     list.innerHTML = '<p class="muted chat-empty">No conversation to show.</p>';
@@ -545,7 +571,7 @@ async function loadNotes() {
 
   const { data, error } = await sb
     .from('run_notes')
-    .select('id, author_id, note, created_at')
+    .select('id, author_id, note, created_at, read_at')
     .eq('duo_id', currentDuoId)
     .order('created_at', { ascending: true });
 
@@ -582,7 +608,6 @@ function renderNote(n) {
   if (empty) empty.remove();
 
   const noteDate = new Date(n.created_at);
-
   const dateKey = noteDate.toDateString();
   if (dateKey !== lastDate) {
     lastDate = dateKey;
@@ -595,18 +620,42 @@ function renderNote(n) {
   const mine = n.author_id === currentUser.id;
   const el = document.createElement('div');
   el.className = 'chat-bubble ' + (mine ? 'mine' : 'theirs');
+  el.dataset.noteId = n.id;
+
+  // Group consecutive messages from the same author within 2 minutes
+  const prev = list.lastElementChild;
+  if (prev && prev.classList.contains('chat-bubble')) {
+    const prevMine = prev.classList.contains('mine');
+    const prevTime = prev.dataset.ts ? new Date(prev.dataset.ts) : null;
+    if (prevMine === mine && prevTime && (noteDate - prevTime) < 120000) {
+      el.classList.add('grouped');
+    }
+  }
 
   const body = document.createElement('div');
   body.className = 'chat-text';
   body.textContent = n.note;
   el.appendChild(body);
 
-  const time = document.createElement('div');
+  const meta = document.createElement('div');
+  meta.className = 'chat-meta';
+
+  const time = document.createElement('span');
   time.className = 'chat-time';
   time.textContent = noteDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  el.appendChild(time);
+  meta.appendChild(time);
 
+  if (mine) {
+    const ticks = document.createElement('span');
+    ticks.className = 'chat-ticks' + (n.read_at ? ' read' : '');
+    ticks.innerHTML = tickSVG(!!n.read_at);
+    meta.appendChild(ticks);
+  }
+
+  el.appendChild(meta);
+  el.dataset.ts = noteDate.toISOString();
   list.appendChild(el);
+  noteEls.set(n.id, el);
 }
 
 function scrollLog() {
@@ -614,23 +663,133 @@ function scrollLog() {
   l.scrollTop = l.scrollHeight;
 }
 
+function shouldMarkRead() {
+  return $('screen-log').classList.contains('active') && !document.hidden;
+}
+
+function scheduleMarkRead() {
+  clearTimeout(markReadTimer);
+  markReadTimer = setTimeout(() => {
+    if (!currentDuoId || !currentUser || !shouldMarkRead()) return;
+    sb.rpc('mark_duo_read', { p_duo_id: currentDuoId })
+      .then(({ error }) => {
+        if (error) console.warn('[read]', error);
+      });
+  }, 200);
+}
+
+function updateTicks(id, readAt) {
+  const el = noteEls.get(id);
+  if (!el) return;
+  const tick = el.querySelector('.chat-ticks');
+  if (!tick) return;
+  tick.classList.toggle('read', !!readAt);
+  tick.innerHTML = tickSVG(!!readAt);
+}
+
+function showTyping() {
+  const sub = $('log-sub');
+  if (!sub) return;
+  sub.textContent = 'typing…';
+  sub.classList.add('typing');
+  clearTimeout(typingHideTimer);
+  typingHideTimer = setTimeout(() => {
+    sub.classList.remove('typing');
+    updateStatusLabel();
+  }, 3000);
+}
+
+function sendTyping() {
+  const input = $('log-input');
+  if (!input || !input.value.trim()) return;
+  if (!noteChannel || !currentDuoId || !currentUser) return;
+
+  const now = Date.now();
+  if (now - lastTypingSent < 1500) return;
+  lastTypingSent = now;
+
+  try {
+    noteChannel.send({
+      type: 'broadcast',
+      event: 'typing',
+      payload: { user_id: currentUser.id }
+    });
+  } catch (e) { /* channel not ready */ }
+}
+
+function handlePresence() {
+  if (!noteChannel || !currentDuo?.other?.id) return;
+  const state = noteChannel.presenceState();
+  const list = state[currentDuo.other.id];
+  othersOnline = !!(list && list.length > 0);
+  updateStatusLabel();
+}
+
+function updateStatusLabel() {
+  const sub = $('log-sub');
+  if (!sub) return;
+  if (sub.classList.contains('typing')) return;
+  sub.textContent = othersOnline ? 'online' : '';
+}
+
+function handleInsert(payload) {
+  if (payload.new.author_id === currentUser.id) return;
+  renderNote(payload.new);
+  scrollLog();
+  // clear typing indicator the moment a message arrives
+  clearTimeout(typingHideTimer);
+  $('log-sub').classList.remove('typing');
+  updateStatusLabel();
+  if (shouldMarkRead()) scheduleMarkRead();
+}
+
+function handleUpdate(payload) {
+  if (payload.new.author_id !== currentUser.id) return;
+  updateTicks(payload.new.id, payload.new.read_at);
+}
+
+function handleTyping(payload) {
+  if (payload.payload?.user_id === currentUser.id) return;
+  showTyping();
+}
+
 function subscribeNotes() {
   if (noteChannel) { sb.removeChannel(noteChannel); noteChannel = null; }
+  noteEls.clear();
   if (!currentDuoId) return;
 
-  noteChannel = sb
-    .channel('runs:' + currentDuoId)
-    .on(
-      'postgres_changes',
+  noteChannel = sb.channel('runs:' + currentDuoId, {
+    config: {
+      broadcast: { self: false },
+      presence: { key: currentUser.id }
+    }
+  })
+    .on('postgres_changes',
       { event: 'INSERT', schema: 'public', table: 'run_notes', filter: `duo_id=eq.${currentDuoId}` },
-      (payload) => {
-        if (payload.new.author_id === currentUser.id) return;
-        renderNote(payload.new);
-        scrollLog();
-      }
-    )
-    .subscribe();
+      handleInsert)
+    .on('postgres_changes',
+      { event: 'UPDATE', schema: 'public', table: 'run_notes', filter: `duo_id=eq.${currentDuoId}` },
+      handleUpdate)
+    .on('broadcast', { event: 'typing' }, handleTyping)
+    .on('presence', { event: 'sync' }, handlePresence);
+
+  noteChannel.subscribe(async (status) => {
+    if (status === 'SUBSCRIBED') {
+      try {
+        await noteChannel.track({ at: new Date().toISOString() });
+      } catch (e) { console.warn('[presence] track failed', e); }
+      handlePresence();
+    }
+  });
 }
+
+$('log-input').addEventListener('input', sendTyping);
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && $('screen-log').classList.contains('active')) {
+    scheduleMarkRead();
+  }
+});
 
 $('log-form').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -652,7 +811,7 @@ $('log-form').addEventListener('submit', async (e) => {
   const { data, error } = await sb
     .from('run_notes')
     .insert({ duo_id: currentDuoId, author_id: currentUser.id, note: text })
-    .select('id, author_id, note, created_at')
+    .select('id, author_id, note, created_at, read_at')
     .single();
 
   sendBtn.disabled = false;
