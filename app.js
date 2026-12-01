@@ -583,7 +583,7 @@ async function loadNotes() {
 
   list.innerHTML = '';
   if (data.length === 0) {
-    list.innerHTML = '<p class="muted chat-empty">No messages yet. Say hi 👋</p>';
+    list.innerHTML = '<p class="muted chat-empty">you dont know how much I miss you bestie😭. plz say gulo</p>';
     return;
   }
   data.forEach(renderNote);
