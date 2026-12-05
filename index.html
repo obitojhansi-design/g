@@ -28,33 +28,66 @@
       color: #f5f5f7;
     }
 
+    /* ── LATE with arrow as strikethrough ─────────── */
     .headline .strike {
       position: relative;
       display: inline-block;
       color: #ff2d2d;
     }
-    .headline .strike::after {
-      content: '';
+
+    .strike-arrow {
       position: absolute;
       left: -4%; right: -4%;
-      top: 52%;
-      height: 6px;
-      background: #ff2d2d;
-      transform: rotate(-2deg);
+      top: 50%;
+      width: 140%;
+      height: 28px;
+      transform: translateY(-50%);
+      pointer-events: none;
+      overflow: visible;
+      animation: arrow-glow 2.4s ease-in-out infinite;
+    }
+    @keyframes arrow-glow {
+      0%, 100% { filter: drop-shadow(0 0 6px rgba(255, 45, 45, 0.5)); }
+      50%      { filter: drop-shadow(0 0 20px rgba(255, 45, 45, 0.95)); }
     }
 
-    .divider {
-      width: 64px; height: 3px;
-      background: #ff2d2d;
-      margin: 36px 0;
+    /* ── Dripping blood ───────────────────────────── */
+    .strike-drips {
+      position: absolute;
+      top: 50%;
+      left: 0; right: 0;
+      height: 0;
+      pointer-events: none;
+    }
+    .strike-drips .drop {
+      position: absolute;
+      top: 6px;
+      width: 8px; height: 11px;
+      background: radial-gradient(ellipse at 50% 30%, #ff5a5a, #8c0000 90%);
+      border-radius: 50% 50% 50% 50% / 55% 55% 45% 45%;
+      transform: translateX(-50%) scale(0.4, 0.4);
+      opacity: 0;
+      animation: drip 3s cubic-bezier(0.55, 0.05, 0.5, 0.95) infinite;
+      animation-delay: var(--delay, 0s);
+      box-shadow: 0 0 10px rgba(255, 45, 45, 0.55);
+    }
+    @keyframes drip {
+      0%   { transform: translateX(-50%) translateY(0)   scale(0.4, 0.3); opacity: 0; }
+      10%  { transform: translateX(-50%) translateY(3px)  scale(0.65, 1.2); opacity: 1; }
+      25%  { transform: translateX(-50%) translateY(10px) scale(0.9, 1.7);  opacity: 1; }
+      70%  { transform: translateX(-50%) translateY(48px) scale(0.85, 1.6); opacity: 0.9; }
+      92%  { transform: translateX(-50%) translateY(66px) scale(0.7, 1.2);  opacity: 0.35; }
+      100% { transform: translateX(-50%) translateY(74px) scale(0.4, 0.8);  opacity: 0; }
     }
 
+    /* ── Body ─────────────────────────────────────── */
     .body {
       font-size: clamp(16px, 2.6vw, 20px);
       line-height: 1.6;
       color: #9a9aa3;
       max-width: 440px;
       letter-spacing: 0.01em;
+      margin-top: 60px;
     }
     .body strong { color: #f5f5f7; font-weight: 700; }
 
@@ -71,10 +104,22 @@
 <body>
 
   <div class="headline">
-    TOO<br><span class="strike">LATE</span>
+    TOO<br>
+    <span class="strike">
+      LATE
+      <svg class="strike-arrow" viewBox="0 0 240 28" preserveAspectRatio="none">
+        <line x1="4" y1="14" x2="194" y2="14"
+              stroke="#ff2d2d" stroke-width="4" stroke-linecap="round"/>
+        <path d="M190 4 L230 14 L190 24 Z" fill="#ff2d2d"/>
+      </svg>
+      <span class="strike-drips" aria-hidden="true">
+        <span class="drop" style="left: 22%; --delay: 0s;"></span>
+        <span class="drop" style="left: 46%; --delay: 0.75s;"></span>
+        <span class="drop" style="left: 68%; --delay: 1.5s;"></span>
+        <span class="drop" style="left: 86%; --delay: 2.25s;"></span>
+      </span>
+    </span>
   </div>
-
-  <div class="divider"></div>
 
   <div class="body">
     You didn't use it.<br>
